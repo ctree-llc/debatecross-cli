@@ -287,7 +287,7 @@ func callbackHandler(host, state string, codes chan<- string) http.Handler {
 			})
 		}
 		w.WriteHeader(status)
-		fmt.Fprintf(w, "<!doctype html><html lang=ja><meta charset=utf-8><title>DebateCross</title><p>%s</p></html>", message)
+		writeCallbackPage(w, message)
 	})
 }
 
