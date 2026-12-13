@@ -1,0 +1,215 @@
+# dcx のリリース。タグ `vX.Y.Z`（例 v1.0.0・接尾辞は不可）の push か、手動実行で動く。
+# 手順は RELEASING.md。
+#
+# 秘密情報はここに値を書かない。名前だけ（Settings → Environments → release に登録する）:
+#   MACOS_APP_CERT_P12_BASE64 / MACOS_INSTALLER_CERT_P12_BASE64 / MACOS_CERT_PASSWORD
+#   APPLE_NOTARY_KEY_P8 / APPLE_NOTARY_KEY_ID / APPLE_NOTARY_ISSUER_ID
+# 署名のジョブだけが environment `release` を使う（フォークの PR には秘密情報は渡らない）。
+# 手動実行は「署名なしの試作」（sign を外すと Release も作らない）。
+
+name: CLI release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版（例 1.0.0-test）。タグ実行ではタグから決まる'
+        required: true
+        default: '0.0.0-test'
+      sign:
+        description: 'macOS の署名と公証を行う（秘密情報が要る）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+
+jobs:
+  binaries:
+    runs-on: macos-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - id: v
+        run: |
+          v="${VERSION#v}"
+          number='(0|[1-9][0-9]*)'
+          if [[ ! "$v" =~ ^${number}\.${number}\.${number}(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]] ||
+             [[ "$v" == *-* && "${v#*-}" =~ (^|\.)0[0-9]+(\.|$) ]]; then
+            echo '版は x.y.z または x.y.z-接尾辞 の形で指定し、数値の先頭には 0 を付けないでください。' >&2
+            exit 1
+          fi
+          # MSI は接尾辞を落とすため、公開するタグを x.y.z に揃えて版の衝突を防ぐ。
+          if [[ "$GITHUB_EVENT_NAME" == push && "$v" == *-* ]]; then
+            echo '公開タグには vX.Y.Z を使ってください。接尾辞付きの版は手動実行で試作できます。' >&2
+            exit 1
+          fi
+          # Windows Installer の ProductVersion に使える範囲を、ビルドを始める前に確認する。
+          IFS=. read -r major minor patch <<< "${v%%-*}"
+          if (( ${#major} > 3 || ${#minor} > 3 || ${#patch} > 5 ||
+                major > 255 || minor > 255 || patch > 65535 )); then
+            echo '版の各数値は Windows Installer の上限（255.255.65535）以下にしてください。' >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$v" >> "$GITHUB_OUTPUT"
+      - name: テスト
+        run: go test ./...
+      - name: バイナリのビルド（全 OS・lipo で macOS のユニバーサル）
+        env:
+          RELEASE_VERSION: ${{ steps.v.outputs.version }}
+        run: packaging/build-binaries.sh "$RELEASE_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin
+          path: dist/bin
+          if-no-files-found: error
+
+  macos-pkg:
+    needs: binaries
+    runs-on: macos-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: dist/bin
+      - name: 証明書の取り込み（署名するときだけ）
+        if: github.event_name == 'push' || inputs.sign
+        env:
+          APP_P12: ${{ secrets.MACOS_APP_CERT_P12_BASE64 }}
+          INST_P12: ${{ secrets.MACOS_INSTALLER_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          NOTARY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          : "${APP_P12:?MACOS_APP_CERT_P12_BASE64 が未設定です}"
+          : "${INST_P12:?MACOS_INSTALLER_CERT_P12_BASE64 が未設定です}"
+          : "${CERT_PASSWORD:?MACOS_CERT_PASSWORD が未設定です}"
+          : "${NOTARY_P8:?APPLE_NOTARY_KEY_P8 が未設定です}"
+          : "${NOTARY_KEY_ID:?APPLE_NOTARY_KEY_ID が未設定です}"
+          : "${NOTARY_ISSUER_ID:?APPLE_NOTARY_ISSUER_ID が未設定です}"
+          umask 077
+          kc="$RUNNER_TEMP/dcx-build.keychain-db"
+          kcpw="$(uuidgen)"
+          security create-keychain -p "$kcpw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kcpw" "$kc"
+          echo "$APP_P12" | base64 --decode > "$RUNNER_TEMP/app.p12"
+          echo "$INST_P12" | base64 --decode > "$RUNNER_TEMP/inst.p12"
+          security import "$RUNNER_TEMP/app.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$kc"
+          security import "$RUNNER_TEMP/inst.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$kc"
+          security set-key-partition-list -S apple-tool:,apple: -k "$kcpw" "$kc"
+          security list-keychains -d user -s "$kc" login.keychain-db
+          printf '%s' "$NOTARY_P8" > "$RUNNER_TEMP/notary.p8"
+          app_id="$(security find-identity -v -p codesigning "$kc" | grep 'Developer ID Application' | head -1 | sed -E 's/.*"(.*)"/\1/')"
+          inst_id="$(security find-identity -v "$kc" | grep 'Developer ID Installer' | head -1 | sed -E 's/.*"(.*)"/\1/')"
+          [ -n "$app_id" ] && [ -n "$inst_id" ] || { echo "証明書が見つかりません" >&2; exit 1; }
+          {
+            echo "DCX_MAC_APP_IDENTITY=$app_id"
+            echo "DCX_MAC_INSTALLER_IDENTITY=$inst_id"
+            echo "DCX_NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8"
+            echo "DCX_NOTARY_KEY_ID=$NOTARY_KEY_ID"
+            echo "DCX_NOTARY_ISSUER=$NOTARY_ISSUER_ID"
+          } >> "$GITHUB_ENV"
+      - name: .pkg の作成（署名・公証・staple）
+        env:
+          RELEASE_VERSION: ${{ needs.binaries.outputs.version }}
+          DCX_REQUIRE_MAC_SIGNING: ${{ github.event_name == 'push' || inputs.sign }}
+        run: packaging/make-pkg.sh "$RELEASE_VERSION" dist/bin/darwin-universal/dcx dist/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg
+          path: dist/release/*.pkg
+          if-no-files-found: error
+
+  windows-msi:
+    needs: binaries
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: dist/bin
+      - name: WiX のインストール
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 4.0.6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wix extension add --global WixToolset.UI.wixext/4.0.6
+      - name: .msi の作成（署名なし）
+        shell: pwsh
+        working-directory: packaging/windows
+        env:
+          RELEASE_VERSION: ${{ needs.binaries.outputs.version }}
+          MSI_ARCH: ${{ matrix.arch }}
+        run: |
+          $dir = if ($env:MSI_ARCH -eq 'x64') { 'windows-amd64' } else { 'windows-arm64' }
+          ./make-msi.ps1 -Version $env:RELEASE_VERSION -Binary "..\..\dist\bin\$dir\dcx.exe" -Arch $env:MSI_ARCH -OutDir ..\..\dist\release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msi-${{ matrix.arch }}
+          path: dist/release/*.msi
+          if-no-files-found: error
+
+  release:
+    needs: [binaries, macos-pkg, windows-msi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: dist/bin
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '{pkg,msi-*}'
+          merge-multiple: true
+          path: dist/release
+      - name: tar.gz と SHA-256
+        env:
+          RELEASE_VERSION: ${{ needs.binaries.outputs.version }}
+        run: |
+          for asset in "dcx_${RELEASE_VERSION}_macos.pkg" \
+                       "dcx_${RELEASE_VERSION}_windows_x64.msi" \
+                       "dcx_${RELEASE_VERSION}_windows_arm64.msi"; do
+            if [ ! -s "dist/release/$asset" ]; then
+              echo "必要な配布物がありません: $asset" >&2
+              exit 1
+            fi
+          done
+          packaging/make-archives.sh "$RELEASE_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist/release
+      # 下書きで作る。運営が受け入れ試験（RELEASING.md）に通してから公開する。試作（手動実行）では作らない。
+      - name: GitHub Releases に下書きを作る
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ needs.binaries.outputs.version }}
+        working-directory: dist/release
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --title "dcx $RELEASE_VERSION" \
+            --notes "SHA-256 は SHA256SUMS に載っています。確かめ方は導入ページを見てください。" \
+            *.pkg *.msi *.tar.gz SHA256SUMS

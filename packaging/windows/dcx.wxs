@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  署名なしの Windows インストーラ（WiX Toolset v4.0.6）。利用者ごとのインストールで管理者権限は要らない。
+  dcx.exe を %LOCALAPPDATA%\Programs\dcx に入れ、利用者の PATH に追加する。
+  インストール完了時の案内は dcx.ja-JP.wxl（「新しいターミナルを開いてください」）。
+  ビルド: packaging/windows/make-msi.ps1 -Version 1.0.0 -Binary dist/bin/windows-amd64/dcx.exe -Arch x64
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="DebateCross CLI (dcx)"
+           Manufacturer="DebateCross"
+           Version="$(var.Version)"
+           UpgradeCode="6f1c5b0e-3a52-4c7e-9d0b-8e2a4f7c1d93"
+           Scope="perUser"
+           Language="1041"
+           Codepage="932">
+    <!-- x64 と ARM64 は同じ版でも同じインストール先を使うため、先に既存の製品を外す。 -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="新しい版の dcx が既に入っています。" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="dcx" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="dcx" Level="1">
+      <Component Id="DcxExe" Directory="INSTALLFOLDER" Guid="a3b1d2c4-5e6f-4a7b-8c9d-0e1f2a3b4c5d">
+        <File Id="DcxExeFile" Source="$(var.Binary)" />
+        <File Id="DcxLicenseFile" Source="..\..\LICENSE" Name="LICENSE.txt" />
+        <RegistryValue Root="HKCU" Key="Software\DebateCross\dcx" Name="InstallDir" Type="string"
+                       Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <!-- 利用者の PATH の末尾に足す。アンインストールで外れる -->
+        <Environment Id="DcxPath" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="no" Permanent="no" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <!-- 利用者プロファイルに作る親フォルダも、空の場合に削除する（ICE64）。 -->
+        <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
+      </Component>
+    </Feature>
+
+    <ui:WixUI Id="WixUI_Minimal" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="!(loc.DcxExitNewTerminal)" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+  </Package>
+</Wix>
