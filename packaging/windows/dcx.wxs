@@ -41,5 +41,8 @@
     <ui:WixUI Id="WixUI_Minimal" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="!(loc.DcxExitNewTerminal)" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <!-- 公式サイトの配色とロゴ（左の帯 493×312・上の帯 493×58）。WiX 既定の絵の代わり -->
+    <WixVariable Id="WixUIDialogBmp" Value="dialog.bmp" />
+    <WixVariable Id="WixUIBannerBmp" Value="banner.bmp" />
   </Package>
 </Wix>
