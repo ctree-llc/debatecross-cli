@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode"
 )
 
 type app struct {
@@ -45,29 +47,21 @@ func main() {
 	os.Exit(int(code))
 }
 
-const welcome = `DebateCross CLI — はじめての方へ
-
-1. ターミナルで dcx login を実行します。
-2. ブラウザで DebateCross にログインし、「この端末を許可」を選びます。
-3. dcx whoami でログイン中のアカウントを確認できます。
-
-別の端末のブラウザを使うときは dcx login --paste を実行してください。
-討論を始めるには dcx ask "<お題>" を実行してください。
-ログアウトは dcx logout、AI エージェント向けの説明は dcx guide です。
-`
-
 func (a app) run(ctx context.Context, args []string) exitCode {
 	if len(args) == 0 {
-		fmt.Fprint(a.stdout, welcome)
-		return exitOK
+		return a.printHelp()
 	}
 	command, flags := args[0], args[1:]
-	switch command {
-	case "--help", "-h":
-		if len(flags) == 0 {
-			fmt.Fprint(a.stdout, welcome)
-			fmt.Fprint(a.stdout, debateHelp)
+	if len(flags) == 1 && (flags[0] == "--help" || flags[0] == "-h") {
+		if help, ok := commandHelp[command]; ok {
+			fmt.Fprint(a.stdout, help)
 			return exitOK
+		}
+	}
+	switch command {
+	case "--help", "-h", "help":
+		if len(flags) == 0 {
+			return a.printHelp()
 		}
 	case "--version":
 		if len(flags) == 0 {
@@ -80,6 +74,16 @@ func (a app) run(ctx context.Context, args []string) exitCode {
 		return a.runDebateCommand(ctx, command, flags)
 	case "login", "logout", "whoami":
 		return a.runAccountCommand(ctx, command, flags)
+	default:
+		name := strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, command)
+		name = validTokenInText.ReplaceAllString(name, "[伏せ字]")
+		fmt.Fprintf(a.stderr, "`dcx %s` というコマンドはありません。`dcx --help` で使い方を表示します。\n", name)
+		return exitInput
 	}
 	return printIfFailed(a, false, commandFailure{exitInput, "使い方は `dcx --help` で確認できます。"})
 }

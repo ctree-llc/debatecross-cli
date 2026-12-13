@@ -40,6 +40,8 @@ AI エージェントに使わせるときは、`dcx guide` の出力（エー�
 
 ## コマンド
 
+`dcx`、`dcx --help`、`dcx -h`、`dcx help` でコマンド一覧を表示できます。各コマンドの詳しい使い方は `dcx <コマンド> --help` で確認できます。
+
 - `dcx login` でブラウザを開きます。別の端末のブラウザで許可するときは `dcx login --paste` を使います。
 - `dcx whoami [--json]` で伏せ字のアカウントと有効期限を確認します。
 - `dcx logout` で現在の端末キーを取り消し、端末の保存を削除します。
@@ -53,6 +55,7 @@ AI エージェントに使わせるときは、`dcx guide` の出力（エー�
 
 キーは macOS のキーチェーン、Windows の資格情報マネージャー、Linux の Secret Service に保存します。Linux で Secret Service が無いときは `~/.config/debatecross/credentials`（`XDG_CONFIG_HOME` 設定時はその配下、権限 600）を使います。
 
+存在しないコマンドなど、使い方や入力に誤りがある場合は終了コード 2 が返ります。
 終了コード 9 で討論 ID が分かるときは `dcx result <討論 ID>` で取得します。ID が分からないときは、同じお題を送る前に Web の討論履歴を確認してください。
 
 ## ビルドとテスト

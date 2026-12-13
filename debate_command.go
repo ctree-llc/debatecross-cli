@@ -20,28 +20,7 @@ import (
 	"golang.org/x/term"
 )
 
-const (
-	defaultWait = 20 * time.Minute
-	debateHelp  = `dcx ask [オプション] "<お題>"
-  --estimate                    無料の見積もり
-  --models ID,ID --synthesizer ID
-  --mode converge|hybrid|diverge
-  --yes --max-cost <円>          非対話での開始に必要
-  --output final|summary|full --json
-  --wait <時間>                 例 30s、20m（既定 20m）
-  --no-wait                     開始後に討論 ID を返す
-  --file <テキスト>              ファイルからお題を読む
-
-dcx result <討論 ID> [--wait] [--output final|summary|full] [--json]
-dcx cancel <討論 ID> [--json]
-dcx balance [--json]
-dcx usage <討論 ID>|--last [--json]
-  台帳の現在の請求額を表示します。金額は後から変わることがあります。
-
-Windows PowerShell 5.1 で日本語のお題を渡すときは、対話入力、
-UTF-8 のファイル（--file）、または UTF-8 の標準入力を使えます。
-`
-)
+const defaultWait = 20 * time.Minute
 
 var debateIDPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -149,7 +128,7 @@ func (a app) runDebateCommand(ctx context.Context, command string, args []string
 		return printIfFailed(a, opts.json, err)
 	}
 	if opts.help {
-		fmt.Fprint(a.stdout, debateHelp)
+		fmt.Fprint(a.stdout, commandHelp[command])
 		return exitOK
 	}
 	if a.store.dir == "" {
