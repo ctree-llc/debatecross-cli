@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -35,6 +36,15 @@ func newAPIClient(baseURL string) apiClient {
 	startTransport.Protocols = new(http.Protocols)
 	startTransport.Protocols.SetHTTP1(true)
 	startTransport.DisableKeepAlives = true
+	// Protocols だけでは TLS の ALPN に h2 が残り、HTTP/2 を選ぶサーバー（Vercel）と
+	// 食い違って応答を読めない（v0.1.0/v0.1.1 で開始が必ず失敗した）。ALPN も HTTP/1.1 に限る。
+	startTransport.ForceAttemptHTTP2 = false
+	if startTransport.TLSClientConfig == nil {
+		startTransport.TLSClientConfig = &tls.Config{}
+	} else {
+		startTransport.TLSClientConfig = startTransport.TLSClientConfig.Clone()
+	}
+	startTransport.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return apiClient{
 		baseURL: baseURL,
