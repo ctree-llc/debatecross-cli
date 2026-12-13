@@ -203,6 +203,15 @@ type APIBalance struct {
 	AsOf *time.Time `json:"as_of,omitempty"`
 }
 
+type APISpend struct {
+	Month               string       `json:"month"`
+	MonthStart          time.Time    `json:"month_start"`
+	MonthlyCapJPY       *json.Number `json:"monthly_cap_jpy"`
+	PerRunCapJPY        *json.Number `json:"per_run_cap_jpy"`
+	MonthToDateJPY      json.Number  `json:"month_to_date_jpy"`
+	MonthlyRemainingJPY *json.Number `json:"monthly_remaining_jpy"`
+}
+
 type APIModels struct {
 	Currency              *string      `json:"currency,omitempty"`
 	SystemFeeJPYPerDebate *json.Number `json:"system_fee_jpy_per_debate,omitempty"`
@@ -233,3 +242,5 @@ type APICancel struct {
 	CancelRequested  *bool            `json:"cancel_requested,omitempty"`
 	PollAfterSeconds *int             `json:"poll_after_seconds,omitempty"`
 }
+
+const apiListModelsPath = "/api/v1/models"

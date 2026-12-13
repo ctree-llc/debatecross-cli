@@ -74,8 +74,13 @@ define("CreateDebate", body("debates"));
 define("CreateEstimate", body("estimates"));
 define("EstimateResponse", response("estimates", "post", 200));
 define("Balance", response("balance", "get", 200));
+define("Spend", response("me", "get", 200).properties.spend);
 define("Models", response("models", "get", 200));
 define("Cancel", response("debates/{id}/cancel", "post", 202));
+
+const modelsPath = Object.keys(spec.paths).find((path) => spec.paths[path].get?.operationId === "listModels");
+if (!modelsPath) throw new Error("Missing listModels operation");
+source.push("const apiListModelsPath = " + JSON.stringify(modelsPath));
 
 writeFileSync(new URL("../api_generated.go", import.meta.url),
   execFileSync("gofmt", { input: source.join("\n\n") + "\n" }));

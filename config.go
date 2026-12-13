@@ -15,17 +15,22 @@ type configStore struct {
 }
 
 type config struct {
-	LastDebateID string `json:"last_debate_id,omitempty"`
+	LastDebateID        string         `json:"last_debate_id,omitempty"`
+	LastDebateStartedAt *time.Time     `json:"last_debate_started_at,omitempty"`
+	History             []historyEntry `json:"history,omitempty"`
+	HistoryClearedAt    *time.Time     `json:"history_cleared_at,omitempty"`
 }
+
+const configName = "config.json"
 
 func (s configStore) load() (config, error) {
 	var value config
-	err := s.readJSON("config.json", &value)
+	err := s.readJSON(configName, &value)
 	return value, err
 }
 
 func (s configStore) save(value config) error {
-	return s.writeJSON("config.json", value)
+	return s.writeJSON(configName, value)
 }
 
 func (s configStore) readJSON(name string, value any) error {

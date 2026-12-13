@@ -70,7 +70,7 @@ func (a app) run(ctx context.Context, args []string) exitCode {
 		}
 	case "guide":
 		return printIfFailed(a, false, a.guide(flags))
-	case "ask", "result", "cancel", "balance", "usage":
+	case "ask", "result", "cancel", "balance", "usage", "models", "history":
 		return a.runDebateCommand(ctx, command, flags)
 	case "login", "logout", "whoami":
 		return a.runAccountCommand(ctx, command, flags)

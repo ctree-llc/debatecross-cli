@@ -12,7 +12,7 @@ import (
 )
 
 // Release builds set this with -ldflags "-X main.version=...".
-var version = "0.0.0-dev"
+var version = "0.1.5"
 
 const versionCacheName = "version.json"
 

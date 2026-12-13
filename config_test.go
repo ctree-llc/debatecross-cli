@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -17,7 +18,7 @@ func TestConfigStoresLastDebateID(t *testing.T) {
 	if err := store.save(want); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := store.load(); err != nil || got != want {
+	if got, err := store.load(); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal("last debate ID did not round-trip")
 	}
 	data, err := os.ReadFile(filepath.Join(store.dir, "config.json"))
@@ -65,7 +66,7 @@ func TestRootHelp(t *testing.T) {
 }
 
 func TestCommandHelp(t *testing.T) {
-	commands := []string{"ask", "result", "cancel", "balance", "usage", "login", "logout", "whoami", "guide"}
+	commands := []string{"ask", "models", "result", "history", "cancel", "balance", "usage", "login", "logout", "whoami", "guide"}
 	for _, command := range commands {
 		t.Run(command, func(t *testing.T) {
 			var stdout, stderr strings.Builder
@@ -117,6 +118,11 @@ func TestGuide(t *testing.T) {
 			strings.HasPrefix(stdout.String(), "---\n") != (format == "skill") ||
 			!strings.Contains(stdout.String(), "dcx ask --json --yes --max-cost 100 --output summary") {
 			t.Fatalf("invalid %s guide (code %d)", format, code)
+		}
+		for _, command := range []string{"dcx models", "dcx history", "dcx result --last", "dcx ask --estimate"} {
+			if !strings.Contains(stdout.String(), command) {
+				t.Errorf("%s guide is missing %s", format, command)
+			}
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 )
 
 type accountInfo struct {
+	Spend *APISpend `json:"spend"`
 	Owner struct {
 		Kind        string `json:"kind"`
 		EmailMasked string `json:"email_masked"`
@@ -75,6 +76,10 @@ func (a app) logout(ctx context.Context) error {
 	}
 	if err := a.credentials.remove(); err != nil {
 		return commandFailure{exitUnexpected, "端末キーを資格情報ストアから削除できませんでした。" + revokeInSettings}
+	}
+	clearedAt := a.now().UTC()
+	if err := a.store.save(config{HistoryClearedAt: &clearedAt}); err != nil {
+		return commandFailure{exitUnexpected, "この端末の討論履歴を削除できませんでした。"}
 	}
 	if errors.Is(tokenErr, errCredential) || revokeErr != nil {
 		message := "この端末からキーを削除しました。サーバーでの取り消しを確認できませんでした。" + revokeInSettings

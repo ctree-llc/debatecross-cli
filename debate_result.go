@@ -149,13 +149,38 @@ func (a app) balance(ctx context.Context, token string, jsonMode bool) error {
 	if reply.AvailableJPY == nil {
 		return errResponse
 	}
+	me, err := a.readAccount(ctx, token)
+	if err != nil {
+		return a.debateAPIError(err)
+	}
+	keyExpiryNotice(a.now(), me.Key.ExpiresAt).write(a.stderr)
+	if me.Spend == nil || me.Spend.MonthToDateJPY == "" {
+		return errResponse
+	}
+	type balanceLimits struct {
+		PerRunCapJPY        *json.Number `json:"per_run_cap_jpy"`
+		MonthlyCapJPY       *json.Number `json:"monthly_cap_jpy"`
+		MonthToDateJPY      json.Number  `json:"month_to_date_jpy"`
+		MonthlyRemainingJPY *json.Number `json:"monthly_remaining_jpy"`
+	}
+	limits := balanceLimits{me.Spend.PerRunCapJPY, me.Spend.MonthlyCapJPY, me.Spend.MonthToDateJPY, me.Spend.MonthlyRemainingJPY}
 	if jsonMode {
 		return json.NewEncoder(a.stdout).Encode(struct {
-			AvailableJPY json.Number `json:"available_jpy"`
-		}{*reply.AvailableJPY})
+			AvailableJPY json.Number   `json:"available_jpy"`
+			Limits       balanceLimits `json:"limits"`
+		}{*reply.AvailableJPY, limits})
 	}
-	_, err := fmt.Fprintf(a.stdout, "使える残高 ¥%s\n", *reply.AvailableJPY)
+	_, err = fmt.Fprintf(a.stdout, "使える残高 ¥%s\n1 回の上限 %s\n月の上限 %s\n今月の利用額（受付額） ¥%s\n月の残り %s\n",
+		*reply.AvailableJPY, formatLimit(limits.PerRunCapJPY), formatLimit(limits.MonthlyCapJPY),
+		limits.MonthToDateJPY, formatLimit(limits.MonthlyRemainingJPY))
 	return err
+}
+
+func formatLimit(amount *json.Number) string {
+	if amount == nil {
+		return "上限なし"
+	}
+	return "¥" + amount.String()
 }
 
 func (a app) usage(ctx context.Context, token, id string, jsonMode bool) error {
@@ -195,6 +220,8 @@ func (a app) debateAPIError(err error) error {
 		return commandFailure{exitLogin, "この端末のログインを確認できませんでした。" + loginRequiredMessage}
 	}
 	switch APIErrorCode(failure.code) {
+	case APIErrorCodeUnknownModel, APIErrorCodeModelNotAvailable:
+		failure.message = "指定されたモデルは利用できません。`dcx models` で使えるモデルの ID を確かめてください。"
 	case APIErrorCodeInsufficientCredits:
 		return commandFailure{exitBalance, "残高が不足しています。設定画面からチャージしてください。 " + a.api.baseURL + "/settings"}
 	case APIErrorCodeBudgetExceeded:

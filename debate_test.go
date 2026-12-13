@@ -195,7 +195,14 @@ func TestStartPinsPayloadAndKeyThroughCredentialRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkJSONFields(t, string(config), "last_debate_id")
+	fields := checkJSONFields(t, string(config), "last_debate_id", "last_debate_started_at", "history")
+	var entries []json.RawMessage
+	if err := json.Unmarshal(fields["history"], &entries); err != nil || len(entries) != 2 {
+		t.Fatal("expected one local history entry per start, including the recovered start")
+	}
+	for _, entry := range entries {
+		checkJSONFields(t, string(entry), "started_at", "id", "prompt_prefix")
+	}
 }
 
 func TestAskConfirmation(t *testing.T) {
@@ -295,7 +302,9 @@ func TestResultAndUsageOutput(t *testing.T) {
 	if !strings.Contains(stderr.String(), "あと 10 日") {
 		t.Fatal("missing expiry notice")
 	}
-	a.rememberDebate(testDebateID)
+	if err := a.store.save(config{LastDebateID: testDebateID}); err != nil {
+		t.Fatal(err)
+	}
 	out.Reset()
 	if code := a.run(t.Context(), []string{"usage", "--last"}); code != exitOK ||
 		!strings.Contains(out.String(), "現在の請求額 ¥17") || !strings.Contains(out.String(), "精算中（金額は変わることがあります）") {

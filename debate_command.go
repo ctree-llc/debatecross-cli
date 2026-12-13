@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"regexp"
 	"strconv"
@@ -55,6 +54,7 @@ func parseDebateOptions(command string, args []string) (debateOptions, []string,
 		flags.StringVar(&opts.maxCostText, "max-cost", "", "")
 	case "result":
 		flags.BoolVar(&opts.waitForResult, "wait", false, "")
+		fallthrough
 	case "usage":
 		flags.BoolVar(&opts.last, "last", false, "")
 	}
@@ -135,7 +135,7 @@ func (a app) runDebateCommand(ctx context.Context, command string, args []string
 		return printIfFailed(a, opts.json, commandFailure{exitUnexpected, "設定ディレクトリを特定できませんでした。"})
 	}
 	err = a.debateCommand(ctx, command, opts, positional)
-	if ctx.Err() == nil {
+	if command != "history" && ctx.Err() == nil {
 		checkVersion(ctx, a.api, a.store, a.now, a.getenv("DCX_NO_UPDATE_CHECK") == "1").announce(version, a.stderr)
 	}
 	return printIfFailed(a, opts.json, err)
@@ -145,28 +145,34 @@ func (a app) debateCommand(ctx context.Context, command string, opts debateOptio
 	if command == "ask" {
 		return a.ask(ctx, opts, args)
 	}
+	if command == "history" && len(args) == 0 {
+		return a.history(opts.json)
+	}
+	withoutID := command == "balance" || command == "models" || command == "history"
 	var id string
 	switch {
-	case command == "balance" && len(args) == 0:
-	case command == "usage" && opts.last && len(args) == 0:
+	case withoutID && len(args) == 0:
+	case opts.last && len(args) == 0:
 		config, err := a.store.load()
 		if err != nil || config.LastDebateID == "" {
 			return commandFailure{exitInput, "この端末で最後に始めた討論の ID がありません。討論 ID を指定してください。"}
 		}
 		id = config.LastDebateID
-	case command != "balance" && !opts.last && len(args) == 1:
+	case !withoutID && !opts.last && len(args) == 1:
 		id = args[0]
 	default:
 		return commandFailure{exitInput, "コマンドの引数を確認してください。"}
 	}
-	if command != "balance" && !debateIDPattern.MatchString(id) {
+	if !withoutID && !debateIDPattern.MatchString(id) {
 		return commandFailure{exitUnexpected, wrongDebateMessage}
 	}
 	token, err := a.token()
 	if err != nil {
 		return err
 	}
-	defer a.noticeKeyExpiry(ctx, token)
+	if command != "balance" {
+		defer a.noticeKeyExpiry(ctx, token)
+	}
 	switch command {
 	case "result":
 		return a.result(ctx, token, id, opts, 0, a.isInteractive(), bufio.NewReader(a.stdin))
@@ -186,6 +192,8 @@ func (a app) debateCommand(ctx context.Context, command string, opts debateOptio
 		fmt.Fprintf(a.stdout, "キャンセルの依頼を受け付けました。`dcx result %s` で状態を確認できます。\n", id)
 	case "balance":
 		return a.balance(ctx, token, opts.json)
+	case "models":
+		return a.models(ctx, token, opts.json)
 	case "usage":
 		return a.usage(ctx, token, id, opts.json)
 	}
@@ -261,17 +269,18 @@ func (a app) ask(ctx context.Context, opts debateOptions, args []string) error {
 	if ctx.Err() != nil {
 		return commandFailure{exitConfirmation, "討論の開始を見送りました。"}
 	}
+	sentAt := a.now()
 	reply, err := a.submitDebate(ctx, token, APICreateDebate{
 		Prompt: prompt, Models: models, Synthesizer: synth, Mode: &mode, MaxCostJPY: opts.maxCost,
 	})
 	if err != nil {
 		var failure debateFailure
-		if errors.As(err, &failure) && failure.id != "" {
-			a.rememberDebate(failure.id)
+		if errors.As(err, &failure) && (failure.id != "" || failure.historyURL != "") {
+			a.rememberDebate(ctx, failure.id, prompt, sentAt)
 		}
 		return a.debateAPIError(err)
 	}
-	a.rememberDebate(reply.ID)
+	a.rememberDebate(ctx, reply.ID, prompt, sentAt)
 	if opts.noWait {
 		if !validDebateStatus(reply.Status) {
 			return detachedDebate(reply.ID)
@@ -288,19 +297,13 @@ func (a app) ask(ctx context.Context, opts debateOptions, args []string) error {
 	return a.result(ctx, token, reply.ID, opts, delay, interactiveStart, in)
 }
 
-func (a app) rememberDebate(id string) {
-	if err := a.store.save(config{LastDebateID: id}); err != nil {
-		fmt.Fprintf(a.stderr, "最後の討論 ID を保存できませんでした。討論 ID は %s です。\n", id)
-	}
-}
-
 func (a app) resolveModels(ctx context.Context, token string, models []string, synth string) ([]string, string, error) {
 	if len(models) > 0 && synth != "" {
 		return models, synth, nil
 	}
 	var reply APIModels
-	if err := a.api.json(ctx, http.MethodGet, "/api/v1/models", token, nil, &reply); err != nil {
-		return nil, "", a.debateAPIError(err)
+	if err := a.listModels(ctx, token, &reply); err != nil {
+		return nil, "", err
 	}
 	if reply.Defaults == nil {
 		return nil, "", errResponse
