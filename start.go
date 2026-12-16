@@ -58,7 +58,8 @@ func (e *apiFailure) provesNotAccepted() bool {
 	case http.StatusTooManyRequests:
 		return APIErrorCode(e.code) == APIErrorCodeRateLimited || APIErrorCode(e.code) == APIErrorCodeDailyTruncationLimitExceeded
 	case http.StatusServiceUnavailable:
-		return APIErrorCode(e.code) == APIErrorCodeTemporarilyUnavailable && e.reason == "suspended"
+		return APIErrorCode(e.code) == APIErrorCodeTemporarilyUnavailable &&
+			(e.reason == "suspended" || e.reason == "global_hourly_cap")
 	}
 	return false
 }

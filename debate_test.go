@@ -113,6 +113,84 @@ func TestStartCertainty(t *testing.T) {
 	}
 }
 
+func TestAskGlobalHourlyCap(t *testing.T) {
+	const message = "現在、CLI 全体の受付上限に達しています。しばらく待ってから再度お試しください。"
+	for _, tc := range []struct {
+		name, code, reason, id string
+		jsonMode, dropFirst    bool
+		want                   exitCode
+	}{
+		{"first", "TEMPORARILY_UNAVAILABLE", "global_hourly_cap", "", false, false, exitUnavailable},
+		{"first JSON", "TEMPORARILY_UNAVAILABLE", "global_hourly_cap", "", true, false, exitUnavailable},
+		{"lost first response", "TEMPORARILY_UNAVAILABLE", "global_hourly_cap", "", true, true, exitUnknown},
+		{"no reason", "TEMPORARILY_UNAVAILABLE", "", "", true, false, exitUnknown},
+		{"wrong code", "SERVICE_UNAVAILABLE", "global_hourly_cap", "", true, false, exitUnknown},
+		{"known ID", "TEMPORARILY_UNAVAILABLE", "global_hourly_cap", testDebateID, true, false, exitUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, creds, stdout, stderr := testApp(t, "http://localhost")
+			creds.token = "dcx_cli_" + fakeSecret(t)
+			var keys []string
+			a.api.start.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method != http.MethodPost || r.URL.Path != "/api/v1/debates" {
+					t.Fatalf("unexpected start request: %s %s", r.Method, r.URL.Path)
+				}
+				keys = append(keys, r.Header.Get("Idempotency-Key"))
+				if tc.dropFirst && len(keys) == 1 {
+					return nil, io.ErrUnexpectedEOF
+				}
+				body, err := json.Marshal(map[string]any{"error": map[string]string{
+					"code": tc.code, "reason": tc.reason, "message": message, "debate_id": tc.id,
+				}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				res := jsonResponse(r, 503, string(body))
+				res.Header = http.Header{"Retry-After": {"1200"}}
+				return res, nil
+			})
+			a.api.regular.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+				return jsonResponse(r, 404, "{}"), nil
+			})
+			args := []string{"ask", "--yes", "--max-cost", "100", "--models", "a,b", "--synthesizer", "c"}
+			if tc.jsonMode {
+				args = append(args, "--json")
+			}
+			exit := a.run(t.Context(), append(args, "比較してください"))
+			if exit != tc.want {
+				t.Fatalf("exit %d, want %d: %s %s", exit, tc.want, stdout, stderr)
+			}
+			wantPosts := 1
+			if tc.dropFirst {
+				wantPosts = 2
+			}
+			if len(keys) != wantPosts || keys[0] == "" || keys[0] != keys[len(keys)-1] {
+				t.Fatalf("unexpected idempotency keys: %v", keys)
+			}
+			switch {
+			case !tc.jsonMode:
+				if strings.TrimSpace(stderr.String()) != message {
+					t.Fatalf("unexpected message: %q", stderr)
+				}
+			case tc.want == exitUnavailable:
+				fields := checkJSONFields(t, stdout.String(), "message", "retry_after_seconds")
+				if string(fields["message"]) != fmt.Sprintf("%q", message) || string(fields["retry_after_seconds"]) != "1200" {
+					t.Fatalf("unexpected rejection: %s", stdout)
+				}
+			case tc.id != "":
+				if !strings.Contains(stdout.String(), tc.id) || !strings.Contains(stderr.String(), "dcx result "+tc.id) {
+					t.Fatalf("missing result command: %s %s", stdout, stderr)
+				}
+			default:
+				fields := checkJSONFields(t, stdout.String(), "message", "outcome", "history_url")
+				if string(fields["outcome"]) != `"unknown"` || string(fields["history_url"]) != `"http://localhost/"` {
+					t.Fatalf("missing history guidance: %s", stdout)
+				}
+			}
+		})
+	}
+}
+
 func TestStartDeadlineCancelsInFlightPOST(t *testing.T) {
 	entered := make(chan struct{}, 1)
 	m := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
