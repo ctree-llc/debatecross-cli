@@ -220,7 +220,12 @@ func (a app) debateAPIError(err error) error {
 		return commandFailure{exitLogin, "この端末のログインを確認できませんでした。" + loginRequiredMessage}
 	}
 	switch APIErrorCode(failure.code) {
-	case APIErrorCodeUnknownModel, APIErrorCodeModelNotAvailable:
+	case APIErrorCodeModelNotAvailable:
+		if len(failure.models) > 0 {
+			return failure
+		}
+		fallthrough
+	case APIErrorCodeUnknownModel:
 		failure.message = "指定されたモデルは利用できません。`dcx models` で使えるモデルの ID を確かめてください。"
 	case APIErrorCodeInsufficientCredits:
 		return commandFailure{exitBalance, "残高が不足しています。設定画面からチャージしてください。 " + a.api.baseURL + "/settings"}

@@ -215,7 +215,7 @@ func TestBalanceLimitsAndWhoami(t *testing.T) {
 				string(limits["monthly_remaining_jpy"]) != test.remaining || string(limits["month_to_date_jpy"]) != "19.75" {
 				t.Fatalf("unexpected JSON limits: %s", jsonOutput["limits"])
 			}
-			checkJSONFields(t, run("whoami", "--json"), "email_masked", "expires_at")
+			checkJSONFields(t, run("whoami", "--json"), "email_masked", "expires_at", "tier", "free_daily_remaining")
 		})
 	}
 }

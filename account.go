@@ -11,6 +11,10 @@ import (
 )
 
 type accountInfo struct {
+	Tier   *APIAccountTier `json:"tier"`
+	Limits struct {
+		FreeDailyDebates *APIFreeDailyDebates `json:"free_daily_debates"`
+	} `json:"limits"`
 	Spend *APISpend `json:"spend"`
 	Owner struct {
 		Kind        string `json:"kind"`
@@ -37,6 +41,24 @@ func (a app) readAccount(ctx context.Context, token string) (accountInfo, error)
 	return me, nil
 }
 
+func (me accountInfo) tierSummary() (string, *int) {
+	if me.Tier != nil {
+		switch *me.Tier {
+		case APIAccountTierPaid:
+			return "チャージ済み", nil
+		case APIAccountTierFree:
+			if daily := me.Limits.FreeDailyDebates; daily != nil {
+				remaining := max(0, daily.Limit-daily.Used)
+				return fmt.Sprintf("チャージ前: 本日 %d 件中 %d 件受付済み（残り %d 件）", daily.Limit, daily.Used, remaining), &remaining
+			}
+			return "チャージ前: 本日の残り件数は確認できません", nil
+		case APIAccountTierIneligible:
+			return "チャージ前の方の CLI の受付は現在止まっています", nil
+		}
+	}
+	return "利用区分を確認できません", nil
+}
+
 func (a app) whoami(ctx context.Context, jsonMode bool) error {
 	token, err := a.token()
 	if err != nil {
@@ -47,16 +69,20 @@ func (a app) whoami(ctx context.Context, jsonMode bool) error {
 		return err
 	}
 	notice := keyExpiryNotice(a.now(), me.Key.ExpiresAt)
+	tierMessage, remaining := me.tierSummary()
 	if jsonMode {
 		if err := json.NewEncoder(a.stdout).Encode(struct {
-			EmailMasked string    `json:"email_masked"`
-			ExpiresAt   time.Time `json:"expires_at"`
+			EmailMasked        string          `json:"email_masked"`
+			ExpiresAt          time.Time       `json:"expires_at"`
+			Tier               *APIAccountTier `json:"tier"`
+			FreeDailyRemaining *int            `json:"free_daily_remaining"`
 			expiryNotice
-		}{me.Owner.EmailMasked, me.Key.ExpiresAt, notice}); err != nil {
+		}{me.Owner.EmailMasked, me.Key.ExpiresAt, me.Tier, remaining, notice}); err != nil {
 			return err
 		}
 	} else {
 		fmt.Fprintf(a.stdout, "ログイン中: %s\n期限: %s\n", me.Owner.EmailMasked, me.Key.ExpiresAt.Local().Format(time.DateOnly))
+		fmt.Fprintln(a.stdout, tierMessage)
 		notice.write(a.stderr)
 	}
 	return nil

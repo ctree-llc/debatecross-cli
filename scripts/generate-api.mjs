@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 const input = process.argv[2];
 if (!input) throw new Error("Usage: node scripts/generate-api.mjs <openapi.json>");
 const spec = JSON.parse(readFileSync(input, "utf8"));
-if (spec.info.version !== "1.2.0") throw new Error("Expected DebateCross OpenAPI 1.2.0");
+if (spec.info.version !== "1.4.0") throw new Error("Expected DebateCross OpenAPI 1.4.0");
 
 const schemas = spec.components.schemas;
 const operation = (path, method) => spec.paths["/api/v1/" + path][method];
@@ -74,7 +74,11 @@ define("CreateDebate", body("debates"));
 define("CreateEstimate", body("estimates"));
 define("EstimateResponse", response("estimates", "post", 200));
 define("Balance", response("balance", "get", 200));
-define("Spend", response("me", "get", 200).properties.spend);
+const me = response("me", "get", 200);
+define("Spend", me.properties.spend);
+const person = me.oneOf.find((variant) => variant.required.includes("owner"));
+define("AccountTier", person.properties.tier.anyOf.find((schema) => schema.type === "string"));
+define("FreeDailyDebates", me.properties.limits.properties.free_daily_debates.anyOf.find((schema) => schema.type === "object"));
 define("Models", response("models", "get", 200));
 define("Cancel", response("debates/{id}/cancel", "post", 202));
 

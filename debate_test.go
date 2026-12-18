@@ -113,21 +113,43 @@ func TestStartCertainty(t *testing.T) {
 	}
 }
 
-func TestAskGlobalHourlyCap(t *testing.T) {
-	const message = "現在、CLI 全体の受付上限に達しています。しばらく待ってから再度お試しください。"
+func TestAskStartRejections(t *testing.T) {
+	type rejection struct {
+		status                int
+		code, reason, message string
+	}
+	daily := rejection{429, "CLI_FREE_DAILY_CAP", "", "チャージ前の方の CLI は 1 日 5 件までです。"}
+	freeHourly := rejection{503, "TEMPORARILY_UNAVAILABLE", "free_global_hourly_cap", "現在、チャージ前の方の CLI の受付が混み合っています。"}
+	globalHourly := rejection{503, "TEMPORARILY_UNAVAILABLE", "global_hourly_cap", "現在、CLI 全体の受付上限に達しています。しばらく待ってから再度お試しください。"}
+	eligibility := rejection{503, "TEMPORARILY_UNAVAILABLE", "eligibility_unavailable", "一時的に CLI の利用資格を確認できませんでした。"}
+	premium := rejection{400, "MODEL_NOT_AVAILABLE", "", "このモデルは、チャージ前は使えません。"}
+	balance := rejection{402, "INSUFFICIENT_CREDITS", "", "使える残高が不足しています。"}
 	for _, tc := range []struct {
-		name, code, reason, id string
-		jsonMode, dropFirst    bool
-		want                   exitCode
+		name string
+		rejection
+		id                  string
+		jsonMode, dropFirst bool
+		want                exitCode
 	}{
-		{"first", "TEMPORARILY_UNAVAILABLE", "global_hourly_cap", "", false, false, exitUnavailable},
-		{"first JSON", "TEMPORARILY_UNAVAILABLE", "global_hourly_cap", "", true, false, exitUnavailable},
-		{"lost first response", "TEMPORARILY_UNAVAILABLE", "global_hourly_cap", "", true, true, exitUnknown},
-		{"no reason", "TEMPORARILY_UNAVAILABLE", "", "", true, false, exitUnknown},
-		{"wrong code", "SERVICE_UNAVAILABLE", "global_hourly_cap", "", true, false, exitUnknown},
-		{"known ID", "TEMPORARILY_UNAVAILABLE", "global_hourly_cap", testDebateID, true, false, exitUnknown},
+		{"global cap", globalHourly, "", false, false, exitUnavailable},
+		{"global cap JSON", globalHourly, "", true, false, exitUnavailable},
+		{"free hourly cap", freeHourly, "", true, false, exitUnavailable},
+		{"eligibility unavailable", eligibility, "", true, false, exitUnavailable},
+		{"free daily cap", daily, "", true, false, exitRateLimit},
+		{"premium model", premium, "", true, false, exitInput},
+		{"insufficient credits before caps", balance, "", true, false, exitBalance},
+		{"lost then global cap", globalHourly, "", true, true, exitUnknown},
+		{"lost then free hourly cap", freeHourly, "", true, true, exitUnknown},
+		{"lost then eligibility unavailable", eligibility, "", true, true, exitUnknown},
+		{"lost then free daily cap", daily, "", true, true, exitUnknown},
+		{"lost then premium model", premium, "", true, true, exitUnknown},
+		{"lost then insufficient credits", balance, "", true, true, exitUnknown},
+		{"no reason", rejection{503, "TEMPORARILY_UNAVAILABLE", "", ""}, "", true, false, exitUnknown},
+		{"wrong code", rejection{503, "SERVICE_UNAVAILABLE", "global_hourly_cap", ""}, "", true, false, exitUnknown},
+		{"known ID", globalHourly, testDebateID, true, false, exitUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			a, creds, stdout, stderr := testApp(t, "http://localhost")
 			creds.token = "dcx_cli_" + fakeSecret(t)
 			var keys []string
@@ -139,14 +161,18 @@ func TestAskGlobalHourlyCap(t *testing.T) {
 				if tc.dropFirst && len(keys) == 1 {
 					return nil, io.ErrUnexpectedEOF
 				}
-				body, err := json.Marshal(map[string]any{"error": map[string]string{
-					"code": tc.code, "reason": tc.reason, "message": message, "debate_id": tc.id,
-				}})
+				problem := map[string]any{"code": tc.code, "reason": tc.reason, "message": tc.message, "debate_id": tc.id}
+				if tc.rejection == premium {
+					problem["models"] = []string{"a"}
+				}
+				body, err := json.Marshal(map[string]any{"error": problem})
 				if err != nil {
 					t.Fatal(err)
 				}
-				res := jsonResponse(r, 503, string(body))
-				res.Header = http.Header{"Retry-After": {"1200"}}
+				res := jsonResponse(r, tc.status, string(body))
+				if tc.status == 429 || tc.status == 503 {
+					res.Header = http.Header{"Retry-After": {"1200"}}
+				}
 				return res, nil
 			})
 			a.api.regular.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
@@ -169,12 +195,22 @@ func TestAskGlobalHourlyCap(t *testing.T) {
 			}
 			switch {
 			case !tc.jsonMode:
-				if strings.TrimSpace(stderr.String()) != message {
+				if strings.TrimSpace(stderr.String()) != tc.message {
 					t.Fatalf("unexpected message: %q", stderr)
 				}
-			case tc.want == exitUnavailable:
+			case tc.want == exitUnavailable || tc.want == exitRateLimit:
 				fields := checkJSONFields(t, stdout.String(), "message", "retry_after_seconds")
-				if string(fields["message"]) != fmt.Sprintf("%q", message) || string(fields["retry_after_seconds"]) != "1200" {
+				if string(fields["message"]) != fmt.Sprintf("%q", tc.message) || string(fields["retry_after_seconds"]) != "1200" {
+					t.Fatalf("unexpected rejection: %s", stdout)
+				}
+			case tc.want == exitBalance:
+				fields := checkJSONFields(t, stdout.String(), "message")
+				if string(fields["message"]) != `"残高が不足しています。設定画面からチャージしてください。 http://localhost/settings"` {
+					t.Fatalf("missing balance guidance: %s", stdout)
+				}
+			case tc.want == exitInput:
+				fields := checkJSONFields(t, stdout.String(), "message")
+				if string(fields["message"]) != fmt.Sprintf("%q", tc.message) {
 					t.Fatalf("unexpected rejection: %s", stdout)
 				}
 			case tc.id != "":
@@ -188,6 +224,28 @@ func TestAskGlobalHourlyCap(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestStartReplaysUnrecognized503(t *testing.T) {
+	a, _, _, _ := testApp(t, "http://localhost")
+	calls := 0
+	a.api.start.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || string(body) != "{}" || r.Header.Get("Idempotency-Key") != "original" {
+			t.Fatal("retry changed the request")
+		}
+		calls++
+		if calls == 1 {
+			res := jsonResponse(r, 503, `{"error":{"code":"TEMPORARILY_UNAVAILABLE","reason":"unrecognized"}}`)
+			res.Header = http.Header{"Retry-After": {"1"}}
+			return res, nil
+		}
+		return jsonResponse(r, 202, `{"id":"`+testDebateID+`","status":"queued"}`), nil
+	})
+	reply, err := a.sendDebateUntil(t.Context(), "token", "original", []byte("{}"), 4*time.Second)
+	if err != nil || calls != 2 || reply.ID != testDebateID {
+		t.Fatalf("unexpected retry result: calls=%d, reply=%v, error=%v", calls, reply, err)
 	}
 }
 

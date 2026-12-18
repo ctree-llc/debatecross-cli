@@ -20,7 +20,7 @@ const rootHelp = `dcx — 複数の AI に討論させる DebateCross のコマ�
   usage     討論の請求額を表示する
   login     この端末でログインする
   logout    ログアウトする
-  whoami    ログイン中のアカウントを表示する
+  whoami    アカウントの利用区分と無料枠の残り件数を表示する
   guide     AI エージェント向けの説明を出す
 
 オプション:
@@ -99,6 +99,7 @@ UTF-8 のファイル（--file）、または UTF-8 の標準入力を使えま�
   この端末のキーを取り消し、端末に保存したキーと討論履歴を削除する
 `,
 	"whoami": `dcx whoami [--json]
+  ログイン中のアカウント、有効期限、利用区分、無料枠の本日の残り件数を表示する
   --json  JSON で出力する
 `,
 	"guide": `dcx guide [--format agents|skill]

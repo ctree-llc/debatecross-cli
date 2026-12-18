@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -83,6 +84,44 @@ func TestWhoamiExpiry(t *testing.T) {
 				}
 			} else if !strings.Contains(stdout.String(), expiry.Local().Format(time.DateOnly)) || !strings.Contains(stdout.String(), "t***@example.com") {
 				t.Fatal("whoami did not display the expiry date and masked email")
+			}
+		})
+	}
+}
+
+func TestWhoamiTier(t *testing.T) {
+	for _, tc := range []struct {
+		name, tier, daily          string
+		wantMessage, wantRemaining string
+	}{
+		{"free", "free", `{"limit":7,"used":2,"resets_at":"2026-12-18T15:00:00Z"}`, "本日 7 件中 2 件受付済み（残り 5 件）", "5"},
+		{"lowered limit", "free", `{"limit":1,"used":2}`, "本日 1 件中 2 件受付済み（残り 0 件）", "0"},
+		{"missing count", "free", "null", "本日の残り件数は確認できません", "null"},
+		{"paid", "paid", "null", "チャージ済み", "null"},
+		{"closed", "ineligible", "null", "チャージ前の方の CLI の受付は現在止まっています", "null"},
+		{"unavailable", "", "null", "利用区分を確認できません", "null"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, creds, stdout, _ := testApp(t, "http://localhost")
+			creds.token = "dcx_cli_" + fakeSecret(t)
+			tier := "null"
+			if tc.tier != "" {
+				tier = fmt.Sprintf("%q", tc.tier)
+			}
+			a.api.regular.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+				return jsonResponse(r, 200, fmt.Sprintf(`{"owner":{"kind":"person","email_masked":"a***@example.com"},
+					"key":{"expires_at":"2099-01-01T00:00:00Z"},"tier":%s,"limits":{"free_daily_debates":%s}}`, tier, tc.daily)), nil
+			})
+			if exit := a.run(t.Context(), []string{"whoami"}); exit != exitOK || !strings.Contains(stdout.String(), tc.wantMessage) {
+				t.Fatalf("exit %d, output %s", exit, stdout)
+			}
+			stdout.Reset()
+			if exit := a.run(t.Context(), []string{"whoami", "--json"}); exit != exitOK {
+				t.Fatalf("exit %d, output %s", exit, stdout)
+			}
+			fields := checkJSONFields(t, stdout.String(), "email_masked", "expires_at", "tier", "free_daily_remaining")
+			if string(fields["tier"]) != tier || string(fields["free_daily_remaining"]) != tc.wantRemaining {
+				t.Fatalf("unexpected tier or remaining count: %s", stdout)
 			}
 		})
 	}

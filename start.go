@@ -56,10 +56,15 @@ func (e *apiFailure) provesNotAccepted() bool {
 	case http.StatusForbidden:
 		return APIErrorCode(e.code) == APIErrorCodeCLINotEligible || APIErrorCode(e.code) == APIErrorCodeNotAvailableForPersonalKey
 	case http.StatusTooManyRequests:
-		return APIErrorCode(e.code) == APIErrorCodeRateLimited || APIErrorCode(e.code) == APIErrorCodeDailyTruncationLimitExceeded
+		switch APIErrorCode(e.code) {
+		case APIErrorCodeRateLimited, APIErrorCodeDailyTruncationLimitExceeded, APIErrorCodeCLIFreeDailyCap:
+			return true
+		}
 	case http.StatusServiceUnavailable:
-		return APIErrorCode(e.code) == APIErrorCodeTemporarilyUnavailable &&
-			(e.reason == "suspended" || e.reason == "global_hourly_cap")
+		switch e.reason {
+		case "suspended", "global_hourly_cap", "free_global_hourly_cap", "eligibility_unavailable":
+			return APIErrorCode(e.code) == APIErrorCodeTemporarilyUnavailable
+		}
 	}
 	return false
 }

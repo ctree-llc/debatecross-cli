@@ -128,6 +128,7 @@ type apiFailure struct {
 	retryAfterSeconds               int
 	debateID                        string
 	reason                          string
+	models                          []string
 	estimateJPY, capJPY, maxCostJPY *json.Number
 }
 
@@ -136,7 +137,6 @@ func readAPIFailure(res *http.Response) *apiFailure {
 		Message string `json:"message"`
 		Error   struct {
 			APIProblem
-			Reason      string       `json:"reason"`
 			EstimateJPY *json.Number `json:"estimate_jpy"`
 			CapJPY      *json.Number `json:"cap_jpy"`
 			MaxCostJPY  *json.Number `json:"max_cost_jpy"`
@@ -151,6 +151,7 @@ func readAPIFailure(res *http.Response) *apiFailure {
 		return failure
 	}
 	failure.code = string(body.Error.Code)
+	failure.models = body.Error.Models
 	failure.message = body.Error.Message
 	if failure.message == "" {
 		failure.message = body.Message
@@ -158,7 +159,9 @@ func readAPIFailure(res *http.Response) *apiFailure {
 	if body.Error.DebateID != nil && debateIDPattern.MatchString(*body.Error.DebateID) {
 		failure.debateID = *body.Error.DebateID
 	}
-	failure.reason = body.Error.Reason
+	if body.Error.Reason != nil {
+		failure.reason = *body.Error.Reason
+	}
 	failure.estimateJPY, failure.capJPY, failure.maxCostJPY = body.Error.EstimateJPY, body.Error.CapJPY, body.Error.MaxCostJPY
 	return failure
 }
